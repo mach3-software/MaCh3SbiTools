@@ -4,6 +4,8 @@ diagnostic together. The heavy pieces are mocked: these tests check that the
 right steps run for each option and that the output is written.
 """
 
+import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -59,6 +61,11 @@ def test_diagnostics_with_nothing_requested(tmp_path, dummy_config, mocked_diag)
         tmp_path / "posterior.ckpt"
     )
     assert (tmp_path / "plots").is_dir()
+    # The prior goes through a private temporary file that is cleaned up, not a
+    # fixed /tmp path (which does not exist on Windows).
+    prior_path = Path(handler.call_args.args[0])
+    assert prior_path.parent.parent == Path(tempfile.gettempdir())
+    assert not prior_path.exists()
     compare.assert_not_called()
     sbc.assert_not_called()
 

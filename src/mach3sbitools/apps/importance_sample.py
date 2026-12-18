@@ -1,3 +1,4 @@
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -38,9 +39,12 @@ def importance_sample_module(
         flipped_pars=flipped_pars,
     )
 
-    prior_path = Path("/tmp/prior.pkl")
-    simulator.prior.save(prior_path)
-    inference_handler = InferenceHandler(Path(prior_path))
+    # A temporary directory rather than a fixed /tmp/prior.pkl: that path does
+    # not exist on Windows, and concurrent runs would overwrite each other.
+    with tempfile.TemporaryDirectory() as tmp:
+        prior_path = Path(tmp) / "prior.pkl"
+        simulator.prior.save(prior_path)
+        inference_handler = InferenceHandler(prior_path)
     inference_handler.load_posterior(Path(posterior))
     inference_handler.build_posterior()
 

@@ -59,6 +59,19 @@ class TrainingConfig:
     :param warmup_epochs: Linear warmup at the start of the cosine schedule.
     :param min_lr_ratio: Final learning rate of the cosine schedule, as a
         fraction of ``learning_rate``.
+    :param x_frac_cov: Fractional covariance over the x bins (``.npy`` or
+        ``.pt``, covering the full x before any ``--select_x_bins`` cut).
+        Every training and validation batch is thrown, ``x -> x (1 + delta)``
+        with a fresh ``delta ~ N(0, V)``, so the network learns the posterior
+        marginalised over these systematics. This adds detector systematics
+        to simulations that were made without them; see
+        :mod:`mach3sbitools.data_processors.detector_throws`.
+    :param poisson_noise: The dataset stores noise-free predictions ``mu``
+        (``mu.npy``, from ``simulate_fdnd.py --save mu``) rather than one
+        Poisson draw each. Every training batch draws ``x ~ Poisson(mu)``
+        afresh, before any detector throws; validation batches use a seeded
+        draw that is the same every epoch. Set automatically from the
+        dataset folder.
     """
 
     save_path: Path | None = None
@@ -82,6 +95,8 @@ class TrainingConfig:
     shuffle_block_size: int = 128
     shuffle_seed: int = 42
     val_batch_multiplier: int = 4
+    x_frac_cov: Path | None = None
+    poisson_noise: bool = False
     lr_schedule: str = "plateau"
     cosine_epochs: int | None = None
     warmup_epochs: int = 0

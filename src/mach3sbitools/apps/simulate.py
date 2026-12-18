@@ -13,6 +13,7 @@ def simulate_module(
     cyclical_pars: list[str],
     flipped_pars: list[str],
     prior_file: Path | None,
+    detector_frac_cov: Path | None = None,
 ) -> None:
     """Draw samples from the prior and run the simulator for each.
 
@@ -34,6 +35,7 @@ def simulate_module(
         nuisance_pars=nuisance_pars,
         cyclical_pars=cyclical_pars,
         flipped_pars=flipped_pars,
+        detector_frac_cov=Path(detector_frac_cov) if detector_frac_cov else None,
     )
     x, theta = simulator.simulate(n_simulations)
     simulator.save(

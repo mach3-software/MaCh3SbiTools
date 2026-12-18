@@ -4,6 +4,7 @@ PyTorch Lightning module for SBI density estimator training.
 
 import math
 import time
+from typing import cast
 
 import lightning as L
 import torch
@@ -14,7 +15,7 @@ from torch.distributed.checkpoint.state_dict import (
     get_model_state_dict,
 )
 
-from mach3sbitools.data_processors import CompressorBase
+from mach3sbitools.data_processors import CompressorBase, DetectorThrows
 from mach3sbitools.utils import PosteriorConfig, TrainingConfig, get_logger
 
 logger = get_logger()
@@ -96,11 +97,14 @@ class SBILightningModule(L.LightningModule):
         model_config: PosteriorConfig | None = None,
         x_compressor: CompressorBase | None = None,
         theta_compressor: CompressorBase | None = None,
+        detector_throws: DetectorThrows | None = None,
     ):
         """
         :param density_estimator: The ``sbi`` density estimator to train.
         :param config: Training loop hyperparameters.
         :param model_config: Architecture config embedded in every checkpoint.
+        :param detector_throws: If given, every training and validation batch
+            has its x thrown, ``x -> x (1 + delta)``, before the loss.
         """
         super().__init__()
         self.model = density_estimator
@@ -115,7 +119,12 @@ class SBILightningModule(L.LightningModule):
         # torch.load(weights_only=True) -- Lightning's default on resume --
         # refuses to unpickle, so resuming a compressed run would fail.
         self.save_hyperparameters(
-            ignore=["density_estimator", "x_compressor", "theta_compressor"]
+            ignore=[
+                "density_estimator",
+                "x_compressor",
+                "theta_compressor",
+                "detector_throws",
+            ]
         )
 
         # EMA state
@@ -137,6 +146,49 @@ class SBILightningModule(L.LightningModule):
 
         self._x_compressor = x_compressor
         self._theta_compressor = theta_compressor
+        if detector_throws is not None and x_compressor is not None:
+            raise ValueError(
+                "Detector throws act on the binned x, but x is compressed before "
+                "it reaches the module. Use one or the other."
+            )
+        # A submodule, so its (non-persistent) Cholesky factor follows the
+        # module to the GPU
+        self.detector_throws = detector_throws
+
+    def _throw(
+        self, x: torch.Tensor, generator: torch.Generator | None = None
+    ) -> torch.Tensor:
+        """
+        Turn a batch's stored x into training data: ``x ~ Poisson(mu)`` when the
+        dataset stores noise-free mu (``config.poisson_noise``), then detector
+        throws, if configured. A no-op for stored x without throws.
+        """
+        if getattr(self.config, "poisson_noise", False):
+            if x.device.type == "mps":
+                # No Poisson sampler on MPS: draw on the CPU (the generator is a CPU one there)
+                x = torch.poisson(x.cpu(), generator=generator).to(x.device)
+            else:
+                x = torch.poisson(x, generator=generator)
+        if self.detector_throws is None:
+            return x
+        return cast(torch.Tensor, self.detector_throws(x, generator))
+
+    def _val_generator(self, x: torch.Tensor, batch_idx: int) -> torch.Generator | None:
+        """
+        A seeded generator for one validation batch when noise is drawn here,
+        so the validation set is the same every epoch (the validation loader is
+        not shuffled, so batch ``batch_idx`` on a rank always holds the same rows).
+        """
+        if not getattr(self.config, "poisson_noise", False):
+            return None
+        # MPS draws its Poisson noise on the CPU (see _throw), so seed a CPU generator there
+        g = torch.Generator(device="cpu" if x.device.type == "mps" else x.device)
+        g.manual_seed(
+            1_000_003 * (self.config.shuffle_seed + 1)
+            + 7_919 * self.global_rank
+            + batch_idx
+        )
+        return g
 
     # ── Forward ───────────────────────────────────────────────────────────────
     def configure_model(self) -> None:
@@ -182,7 +234,7 @@ class SBILightningModule(L.LightningModule):
         theta, x = batch
         # loss_fn, not model.loss: _fit() may have replaced it with a
         # torch.compile'd version, which model.loss would bypass.
-        loss_per_sample = self.loss_fn(theta, x)
+        loss_per_sample = self.loss_fn(theta, self._throw(x))
         loss = loss_per_sample.mean()
 
         self._train_samples_seen += theta.shape[0]
@@ -291,7 +343,9 @@ class SBILightningModule(L.LightningModule):
         :returns: Scalar mean loss.
         """
         theta, x = batch
-        loss_per_sample = self.loss_fn(theta, x)
+        loss_per_sample = self.loss_fn(
+            theta, self._throw(x, self._val_generator(x, batch_idx))
+        )
         loss = loss_per_sample.mean()
 
         self.log(

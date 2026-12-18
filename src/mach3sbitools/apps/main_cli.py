@@ -159,6 +159,14 @@ def save_prior(
     type=Path,
     help="Optional path to also save the prior used for this run.",
 )
+@click.option(
+    "--detector_frac_cov",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Fractional covariance over the output bins (.npy or .pt). Each "
+    "simulation is thrown, x ~ Poisson(mu (1 + delta)) with delta ~ N(0, V), "
+    "so the network marginalises over detector systematics.",
+)
 def simulate(
     simulator_module: str,
     simulator_class: str,
@@ -169,6 +177,7 @@ def simulate(
     cyclical_pars: list[str],
     flipped_pars: list[str],
     prior_file: Path | None,
+    detector_frac_cov: Path | None,
 ) -> None:
     """Draw samples from the prior and run the simulator for each.
 
@@ -193,6 +202,7 @@ def simulate(
         cyclical_pars,
         flipped_pars,
         prior_file,
+        detector_frac_cov,
     )
 
 
@@ -514,6 +524,15 @@ def save_data(
     "with a fresh optimizer, schedule and early stopping (unlike "
     "--resume_checkpoint, which continues the old run). Model flags are ignored.",
 )
+@optgroup.option(
+    "--x_frac_cov",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Fractional covariance over the full x bins (.npy or .pt). Every "
+    "batch is thrown, x -> x (1 + delta) with delta ~ N(0, V), so the network "
+    "marginalises over these (detector) systematics. Adds them to existing "
+    "simulations without re-simulating. Pass it again when resuming.",
+)
 # Checkpointing & logging
 @optgroup.group("Checkpointing & Logging")
 @optgroup.option(
@@ -587,6 +606,7 @@ def train(
     compress_theta_components: int | None,
     # click hands multiple=True options over as a tuple, empty when not given
     x_bin_range: tuple[tuple[int, int], ...],
+    x_frac_cov: Path | None,
     lr_schedule: str,
     cosine_epochs: int | None,
     warmup_epochs: int,
@@ -651,6 +671,7 @@ def train(
         compress_x_components,
         compress_theta_components,
         list(x_bin_range) or None,
+        x_frac_cov=x_frac_cov,
         lr_schedule=lr_schedule,
         cosine_epochs=cosine_epochs,
         warmup_epochs=warmup_epochs,

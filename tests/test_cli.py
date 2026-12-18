@@ -358,6 +358,30 @@ def test_train_x_bins_and_hidden_layers_forwarded(mock_handler_cls, runner, tmp_
 
 
 @patch("mach3sbitools.apps.train.InferenceHandler")
+def test_train_x_frac_cov_forwarded(mock_handler_cls, runner, tmp_files):
+    """--x_frac_cov reaches TrainingConfig and turns throws on before the network is built."""
+    mock_handler_cls.return_value = MagicMock()
+    cov = tmp_files["tmp"] / "v.npy"
+    np.save(cov, np.eye(3) * 0.01)
+    base = [
+        "train",
+        "-r",
+        str(tmp_files["prior"]),
+        "-d",
+        str(tmp_files["data_dir"]),
+        "-s",
+        str(tmp_files["tmp"] / "models"),
+    ]
+    result = runner.invoke(cli, [*base, "--x_frac_cov", str(cov)])
+    assert result.exit_code == 0, result.output
+    h = mock_handler_cls.return_value
+    assert h.set_detector_throws.call_args[0][0] == cov
+    assert h.train_posterior.call_args[0][0].x_frac_cov == cov
+    names = [c[0] for c in h.method_calls]
+    assert names.index("set_detector_throws") < names.index("create_posterior")
+
+
+@patch("mach3sbitools.apps.train.InferenceHandler")
 def test_train_cosine_and_init_from(mock_handler_cls, runner, tmp_files):
     """--init_from warm-starts with the schedule settings; it excludes --resume_checkpoint."""
     mock_handler_cls.return_value = MagicMock()

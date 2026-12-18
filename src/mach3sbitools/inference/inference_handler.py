@@ -52,6 +52,7 @@ from mach3sbitools.utils import (
 from .inference_utils import select_accelerator_and_strategy, select_model_kwargs
 from .lightning_module import SBILightningModule
 from .model_loader import ModelLoader
+from .residual_flow import build_residual_flow_builder
 
 # Standard boiler plate
 logger = get_logger()
@@ -202,12 +203,37 @@ class InferenceHandler:
         :param config: Architecture and hyperparameter settings.
         """
         kwargs = select_model_kwargs(config)
-        neural_net = posterior_nn(
-            model=config.model,
-            z_score_x="independent",
-            z_score_theta="independent",
-            **kwargs,
-        )
+        # getattr: configs unpickled from older checkpoints lack these fields
+        theta_transform = getattr(config, "theta_transform", "none")
+        x_transform = getattr(config, "x_transform", "none")
+        linear_residual = getattr(config, "linear_residual", False)
+        # Configs from before the edge rule: their logit mask is restored from
+        # the checkpoint's buffers anyway, so the value here only shapes a build
+        logit_edge_mass = getattr(config, "logit_edge_mass", 0.0)
+        if theta_transform != "none" or x_transform != "none" or linear_residual:
+            neural_net = build_residual_flow_builder(
+                config.model,
+                self.prior,
+                theta_transform=theta_transform,
+                x_transform=x_transform,
+                linear_residual=linear_residual,
+                logit_edge_mass=logit_edge_mass,
+                **kwargs,
+            )
+            kwargs = {
+                **kwargs,
+                "theta_transform": theta_transform,
+                "x_transform": x_transform,
+                "linear_residual": linear_residual,
+                "logit_edge_mass": logit_edge_mass,
+            }
+        else:
+            neural_net = posterior_nn(
+                model=config.model,
+                z_score_x="independent",
+                z_score_theta="independent",
+                **kwargs,
+            )
         self.inference = NPE(
             prior=self.prior,
             density_estimator=neural_net,

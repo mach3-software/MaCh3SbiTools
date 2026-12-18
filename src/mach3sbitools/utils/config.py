@@ -111,6 +111,20 @@ class PosteriorConfig:
         the conditioner depth follows the number of transforms: what sbi up
         to 0.27 built from an integer ``hidden_features``, and so the depth
         of every older checkpoint, which is why it stays the default.
+    :param theta_transform: ``"logit"`` maps theta from the prior's bounds to
+        an unbounded space before the flow, so no probability falls outside
+        the prior; ``"none"`` z-scores it as before. Zuko flows only.
+    :param logit_edge_mass: With ``theta_transform="logit"``, also give the
+        logit to bounded parameters whose prior puts over this fraction of its
+        mass within 5% of the range from a bound, so posteriors that sit
+        against a hard bound are not cut off there. 0 turns it off (the rule
+        before 30 Nov 2026: the logit only for parameters x barely
+        constrains).
+    :param x_transform: ``"log1p"`` feeds the flow log(1 + x) instead of x
+        (both are then z-scored per bin). Zuko flows only.
+    :param linear_residual: Make the flow's first layer a linear-Gaussian fit
+        of theta on the transformed x, so the flow learns only what that
+        misses. Zuko flows only. See :mod:`mach3sbitools.inference.residual_flow`.
     """
 
     model: str = "maf"
@@ -120,3 +134,7 @@ class PosteriorConfig:
     num_blocks: int = 2
     num_bins: int = 10
     hidden_layers: int | None = None
+    theta_transform: str = "none"
+    logit_edge_mass: float = 0.01
+    x_transform: str = "none"
+    linear_residual: bool = False

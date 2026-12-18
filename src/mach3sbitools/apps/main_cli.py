@@ -269,6 +269,38 @@ def save_data(
     "checkpoints from before this option.",
 )
 @optgroup.option(
+    "--theta_transform",
+    type=click.Choice(["none", "logit"]),
+    default="none",
+    show_default=True,
+    help="'logit' maps theta from the prior's bounds to an unbounded space "
+    "before the flow, so no probability falls outside the prior (zuko flows only).",
+)
+@optgroup.option(
+    "--logit_edge_mass",
+    default=0.01,
+    type=click.FloatRange(min=0, max=1),
+    show_default=True,
+    help="With --theta_transform logit, also give the logit to bounded "
+    "parameters whose prior puts over this fraction of its mass within 5%% of "
+    "the range from a bound, so posteriors that sit against a hard bound are "
+    "not cut off there. 0 turns it off.",
+)
+@optgroup.option(
+    "--x_transform",
+    type=click.Choice(["none", "log1p"]),
+    default="none",
+    show_default=True,
+    help="'log1p' feeds the flow log(1 + x) instead of x (zuko flows only).",
+)
+@optgroup.option(
+    "--linear_residual",
+    is_flag=True,
+    default=False,
+    help="Make the flow's first layer a linear-Gaussian fit of theta on the "
+    "transformed x, so the flow learns only what it misses (zuko flows only).",
+)
+@optgroup.option(
     "--num_blocks",
     default=2,
     type=int,
@@ -522,6 +554,10 @@ def train(
     model: str,
     hidden: int,
     hidden_layers: int | None,
+    theta_transform: str,
+    logit_edge_mass: float,
+    x_transform: str,
+    linear_residual: bool,
     dropout: float,
     num_blocks: int,
     transforms: int,
@@ -583,6 +619,10 @@ def train(
         model,
         hidden,
         hidden_layers,
+        theta_transform,
+        logit_edge_mass,
+        x_transform,
+        linear_residual,
         dropout,
         num_blocks,
         transforms,

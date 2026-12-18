@@ -119,6 +119,57 @@ class TestSBILightningModule:
             module.on_validation_epoch_end()
         assert module.ema_val_loss == pytest.approx(0.1 * 1.0 + 0.9 * 2.0)
 
+    def _ema_after(self, tmp_path, ema, val, alpha=0.005):
+        cfg = _minimal_config(tmp_path)
+        cfg.ema_alpha = alpha
+        module = SBILightningModule(_tiny_model(), cfg)
+        module.ema_val_loss = ema
+        module.trainer = MagicMock()
+        module.trainer.callback_metrics = {
+            "val/loss": torch.tensor(val, dtype=torch.float64)
+        }
+        with patch.object(module, "log"):
+            module.on_validation_epoch_end()
+        return module
+
+    def test_ema_spike_is_clipped(self, tmp_path):
+        """A one-epoch spike (18 Dec: 1.1e14 at loss ~ -1000) moves the EMA by at most alpha * clip."""
+        m = self._ema_after(tmp_path, -1000.0, 1.1e14)
+        assert m.ema_val_loss == pytest.approx(-1000.0 + 0.005 * m.EMA_CLIP)
+        assert m._ema_clipped == 1
+
+    def test_ema_nonfinite_counts_as_spike(self, tmp_path):
+        for bad in (float("nan"), float("inf")):
+            m = self._ema_after(tmp_path, -1000.0, bad)
+            assert m.ema_val_loss == pytest.approx(-1000.0 + 0.005 * m.EMA_CLIP)
+
+    def test_ema_clip_scales_with_loss(self, tmp_path):
+        """At |EMA| = 1e4 the clip is 1% of it (100 nats), not EMA_CLIP."""
+        m = self._ema_after(tmp_path, -1.0e4, 0.0, alpha=0.1)
+        assert m.ema_val_loss == pytest.approx(-1.0e4 + 0.1 * 100.0)
+
+    def test_ema_normal_noise_and_improvement_not_clipped(self, tmp_path):
+        for val in (-1003.0, -995.0, -1200.0):
+            m = self._ema_after(tmp_path, -1000.0, val, alpha=0.1)
+            assert m.ema_val_loss == pytest.approx(0.1 * val + 0.9 * -1000.0)
+            assert m._ema_clipped == 0
+
+    def test_ema_first_epoch_nonfinite_leaves_ema_unset(self, tmp_path):
+        m = self._ema_after(tmp_path, float("inf"), float("nan"))
+        assert m.ema_val_loss == float("inf")
+
+    def test_ema_clipped_count_survives_checkpoint(self, tmp_path):
+        m = self._ema_after(tmp_path, -1000.0, 1.0e9)
+        ck = {}
+        with patch(
+            "mach3sbitools.inference.lightning_module.get_model_state_dict",
+            return_value={},
+        ):
+            m.on_save_checkpoint(ck)
+        m2 = SBILightningModule(_tiny_model(), _minimal_config(tmp_path))
+        m2.on_load_checkpoint(ck)
+        assert m2._ema_clipped == 1
+
     def test_ema_logged_under_correct_key(self, tmp_path):
         module = SBILightningModule(_tiny_model(), _minimal_config(tmp_path))
         module.trainer = MagicMock()
@@ -360,3 +411,51 @@ class TestInferenceHandlerLightning:
             handler.train_posterior(cfg)
 
         assert captured["num_nodes"] == 1
+
+
+def test_save_path_rewritten_every_epoch_and_resumable(tmp_path):
+    """save_path must hold the latest epoch even when the loss never improves, and resume.
+
+    Regressions: Lightning writes ``save_last`` only alongside a top-k save, so a run whose
+    EMA loss was blown up by one diverging epoch kept a stale model.ckpt; and a checkpoint
+    written at validation end could not be resumed (EarlyStopping found no val/loss).
+    """
+    from lightning.pytorch.callbacks import EarlyStopping, LearningRateMonitor
+
+    from mach3sbitools.inference.inference_handler import InferenceHandler
+
+    cfg = _minimal_config(tmp_path, max_epochs=3, autosave_every=1)
+    cfg.save_path = tmp_path / "run" / "model.ckpt"
+
+    def fit(max_epochs, ckpt_path=None):
+        callbacks = [
+            c
+            for c in InferenceHandler._build_callbacks(None, cfg)  # type: ignore[arg-type]
+            if not isinstance(c, LearningRateMonitor)  # needs a logger
+        ]
+        for c in callbacks:
+            if (
+                isinstance(c, (ModelCheckpoint, EarlyStopping))
+                and c.monitor is not None
+            ):
+                assert c.monitor == "val/loss"
+        module = SBILightningModule(_tiny_model(), cfg)
+        module.ema_val_loss = 1e17  # as after a diverging epoch
+        trainer = L.Trainer(
+            max_epochs=max_epochs,
+            callbacks=callbacks,
+            accelerator="cpu",
+            devices=1,
+            enable_progress_bar=False,
+            logger=False,
+        )
+        trainer.fit(
+            module,
+            datamodule=SBIDataModule(DummyDataSet(n=200), cfg),
+            ckpt_path=ckpt_path,
+        )
+
+    fit(3)
+    assert torch.load(cfg.save_path, weights_only=False)["epoch"] == 2
+    fit(5, ckpt_path=cfg.save_path)
+    assert torch.load(cfg.save_path, weights_only=False)["epoch"] == 4

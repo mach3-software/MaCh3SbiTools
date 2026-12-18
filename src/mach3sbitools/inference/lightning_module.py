@@ -2,6 +2,7 @@
 PyTorch Lightning module for SBI density estimator training.
 """
 
+import math
 import time
 
 import lightning as L
@@ -55,7 +56,12 @@ class SBILightningModule(L.LightningModule):
         grad_norms/<layer>                  — per-layer gradient norms
         weights/<layer>/std                 — per-layer weight standard deviation
         weights/<layer>/max_abs             — per-layer maximum absolute weight
+        diagnostics/ema_clipped             — validation epochs clipped as spikes before entering the EMA
     """
+
+    # Largest step (nats) above the current EMA that one validation epoch may feed into it, see
+    # on_validation_epoch_end. Bigger jumps are spikes; 1% of |EMA| is used when larger.
+    EMA_CLIP: float = 10.0
 
     def __init__(
         self,
@@ -88,6 +94,9 @@ class SBILightningModule(L.LightningModule):
 
         # EMA state
         self.ema_val_loss: float = float("inf")
+        self._ema_clipped: int = (
+            0  # validation epochs clipped as spikes, see on_validation_epoch_end
+        )
 
         # Diagnostics state
         self._prev_val_loss: float = float("inf")
@@ -283,13 +292,32 @@ class SBILightningModule(L.LightningModule):
         val_loss = float(self.trainer.callback_metrics.get("val/loss", float("inf")))
 
         # ── EMA update ────────────────────────────────────────────────────
-        self.ema_val_loss = (
-            val_loss
-            if self.ema_val_loss == float("inf")
-            else self.config.ema_alpha * val_loss
-            + (1 - self.config.ema_alpha) * self.ema_val_loss
-        )
+        # The plateau scheduler watches this EMA, so one bad validation epoch must not poison it. 18 Dec 2026:
+        # single-epoch spikes of 1e9-1e14 early in training (the raw loss recovered the next epoch) lifted the EMA
+        # to ~1e11, and at ema_alpha 0.005 it stayed above its pre-spike best for 13k-23k optimiser steps, so the
+        # scheduler halved the LR on a timer (11 halvings) while the model was improving fast. So the value fed in
+        # is clipped to at most EMA_CLIP nats (or 1% of |EMA|) above the current EMA; non-finite counts as a spike.
+        # A real, lasting regression still pulls the EMA up, just more slowly. The raw val/loss is untouched.
+        if self.ema_val_loss == float("inf"):
+            if math.isfinite(val_loss):
+                self.ema_val_loss = val_loss
+        else:
+            cap = self.ema_val_loss + max(self.EMA_CLIP, 0.01 * abs(self.ema_val_loss))
+            fed = val_loss if math.isfinite(val_loss) else cap
+            if fed > cap:
+                fed = cap
+            if fed != val_loss:
+                self._ema_clipped += 1
+                logger.warning(
+                    f"val/loss {val_loss:.6g} at epoch {self.current_epoch} is a spike above the EMA "
+                    f"{self.ema_val_loss:.6g}; fed to the EMA as {fed:.6g} ({self._ema_clipped} clipped so far)"
+                )
+            self.ema_val_loss = (
+                self.config.ema_alpha * fed
+                + (1 - self.config.ema_alpha) * self.ema_val_loss
+            )
         self.log("val/ema_loss", self.ema_val_loss, sync_dist=True, prog_bar=True)
+        self.log("diagnostics/ema_clipped", float(self._ema_clipped), sync_dist=True)
 
         # ── EMA stability — large value means LR is too high ──────────────
         if self._prev_ema_loss != float("inf"):
@@ -354,6 +382,7 @@ class SBILightningModule(L.LightningModule):
         checkpoint["ema_val_loss"] = self.ema_val_loss
         checkpoint["prev_val_loss"] = self._prev_val_loss
         checkpoint["prev_ema_loss"] = self._prev_ema_loss
+        checkpoint["ema_clipped"] = self._ema_clipped
 
         # Lets us load everything from a single checkpoint
         checkpoint["theta_dim"] = self.model.input_shape[0]
@@ -373,3 +402,4 @@ class SBILightningModule(L.LightningModule):
         self.ema_val_loss = checkpoint.get("ema_val_loss", float("inf"))
         self._prev_val_loss = checkpoint.get("prev_val_loss", float("inf"))
         self._prev_ema_loss = checkpoint.get("prev_ema_loss", float("inf"))
+        self._ema_clipped = checkpoint.get("ema_clipped", 0)

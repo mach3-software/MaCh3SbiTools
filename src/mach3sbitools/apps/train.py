@@ -4,6 +4,7 @@ import warnings
 from pathlib import Path
 
 import click
+import lightning
 import torch
 
 from mach3sbitools.inference import InferenceHandler
@@ -50,6 +51,7 @@ def train_module(
     compress_x_components: int | None,
     compress_theta_components: int | None,
     x_bin_range: list[tuple[int, int]] | None,
+    seed: int | None = None,
 ) -> None:
     """Train a Neural Posterior Estimation (NPE) density estimator.
 
@@ -115,6 +117,11 @@ def train_module(
         ema_alpha=ema_alpha,
         prune_model=prune_model,
     )
+
+    if seed is not None:
+        # Network initialisation, noise draws and data order all follow the seed
+        lightning.seed_everything(seed, workers=True)
+        training_config.shuffle_seed = seed
 
     # Dataset loading is always required — shared CPU tensor, single load.
     handler = InferenceHandler(Path(prior_path))

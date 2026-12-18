@@ -359,6 +359,14 @@ def save_data(
     ),
 )
 @optgroup.option(
+    "--seed",
+    type=int,
+    default=None,
+    help="Seed the network initialisation, the noise draws and the data order "
+    "(lightning.seed_everything and the shuffle seed), for repeat runs that "
+    "differ only by seed. Unset: unseeded initialisation, shuffle seed 42.",
+)
+@optgroup.option(
     "--shuffle_block_size",
     default=128,
     type=int,
@@ -496,6 +504,7 @@ def train(
     compress_theta_components: int | None,
     # click hands multiple=True options over as a tuple, empty when not given
     x_bin_range: tuple[tuple[int, int], ...],
+    seed: int | None,
 ) -> None:
     """Train a Neural Posterior Estimation (NPE) density estimator.
 
@@ -549,6 +558,7 @@ def train(
         compress_x_components,
         compress_theta_components,
         list(x_bin_range) or None,
+        seed,
     )
 
 

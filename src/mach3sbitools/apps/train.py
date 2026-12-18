@@ -24,6 +24,10 @@ def train_module(
     model: str,
     hidden: int,
     hidden_layers: int | None,
+    theta_transform: str,
+    logit_edge_mass: float,
+    x_transform: str,
+    linear_residual: bool,
     dropout: float,
     num_blocks: int,
     transforms: int,
@@ -177,6 +181,10 @@ def train_module(
             num_blocks=num_blocks,
             num_bins=num_bins,
             hidden_layers=hidden_layers,
+            theta_transform=theta_transform,
+            logit_edge_mass=logit_edge_mass,
+            x_transform=x_transform,
+            linear_residual=linear_residual,
         )
         handler.create_posterior(posterior_config)
         handler.train_posterior(training_config, model_config=posterior_config)

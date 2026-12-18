@@ -4,6 +4,7 @@ HW: Code to perform inference
 
 # builtin
 import os
+from dataclasses import replace
 from pathlib import Path, PosixPath, WindowsPath
 from typing import cast
 
@@ -35,6 +36,7 @@ from tqdm.auto import tqdm
 from mach3sbitools.data_loaders import SBIDataModule, TrainingDataset
 from mach3sbitools.data_processors import (
     CompressorBase,
+    DetectorThrows,
     compressor_factory,
     restore_compressor,
 )
@@ -91,6 +93,8 @@ class InferenceHandler:
         #     )
 
         self.dataset: TrainingDataset | None = None
+        self.x_is_mu = False
+        self._detector_throws: DetectorThrows | None = None
         self.inference: NPE | None = None
         self.posterior = None
         self._density_estimator: nn.Module | None = None
@@ -110,9 +114,17 @@ class InferenceHandler:
 
         x_data = data_folder / "x.npy"
         theta_data = data_folder / "theta.npy"
+        mu_data = data_folder / "mu.npy"
 
+        # A noise-free set stores mu; x ~ Poisson(mu) is drawn at training time
+        self.x_is_mu = not x_data.is_file() and mu_data.is_file()
+        if self.x_is_mu:
+            x_data = mu_data
+            logger.info(
+                "Dataset stores noise-free mu: Poisson noise is drawn per batch"
+            )
         if not x_data.is_file():
-            raise FileNotFoundError(f"Cannot find x data file: {x_data}")
+            raise FileNotFoundError(f"Cannot find x data file: {x_data} (or mu.npy)")
 
         if not theta_data.is_file():
             raise FileNotFoundError(f"Cannot find theta data file: {theta_data}")
@@ -128,6 +140,11 @@ class InferenceHandler:
         """
 
         assert self.dataset is not None
+        if self.x_is_mu:
+            raise RuntimeError(
+                "x compression is fitted on stored x, but this dataset stores "
+                "noise-free mu (noise is drawn per batch). Not supported."
+            )
         if self.dataset.has_compressors:
             raise RuntimeError(
                 "Compressors are already attached to the dataset; fitting now "
@@ -189,6 +206,38 @@ class InferenceHandler:
             "Compression active — theta dim: [cyan]%d[/] | x dim: [cyan]%d[/]",
             theta.shape[-1],
             x.shape[-1],
+        )
+
+    def set_detector_throws(self, frac_cov_path: Path | None) -> None:
+        """
+        Throw detector systematics on the training data, ``x -> x (1 + delta)``
+        with ``delta ~ N(0, V)``: on the batch the network is built from, and
+        on every training and validation batch.
+
+        Call after :meth:`set_dataset` (the covariance is cut to its x-bin
+        selection) and before :meth:`create_posterior`.
+
+        :param frac_cov_path: Fractional covariance over the full, uncut x
+            bins, or ``None`` to turn throws off.
+        """
+        if frac_cov_path is None:
+            self._detector_throws = None
+            return
+        if self.dataset is None:
+            raise ValueError("Call set_dataset() before set_detector_throws().")
+        throws = DetectorThrows.from_file(
+            Path(frac_cov_path), self.dataset.x_column_mask
+        )
+        _, x = self.dataset[:1]
+        if x.shape[-1] != throws.n_bins:
+            raise ValueError(
+                f"Detector covariance covers {throws.n_bins} bins after the "
+                f"x-bin selection, the dataset has {x.shape[-1]}"
+            )
+        self._detector_throws = throws
+        logger.info(
+            f"Detector throws on x: {throws.n_bins} bins, median fractional "
+            f"sd {float(throws.tril.pow(2).sum(1).sqrt().median()):.3f}"
         )
 
     def create_posterior(self, config: PosteriorConfig) -> None:
@@ -367,12 +416,20 @@ class InferenceHandler:
         # while the dataloader yielded raw rows.
         self._apply_compression()
 
+        if self.x_is_mu != getattr(config, "poisson_noise", False):
+            # Follows the dataset: noise is drawn per batch exactly when it stores mu
+            config = replace(config, poisson_noise=self.x_is_mu)
+        x_frac_cov = getattr(config, "x_frac_cov", None)
+        if x_frac_cov is not None and self._detector_throws is None:
+            # The resume path: the network already exists, only training needs them
+            self.set_detector_throws(Path(x_frac_cov))
         lightning_module = SBILightningModule(
             density_estimator,
             config,
             model_config,
             self._x_compressor,
             self._theta_compressor,
+            self._detector_throws,
         )
 
         # Compilation currently just seems really slow... (but adding it in for completeness!)
@@ -624,6 +681,15 @@ class InferenceHandler:
         # 10 samples (the previous value) gives wildly inaccurate mean/std
         n_probe = min(100_000, len(self.dataset))
         sample_theta, sample_x = self.dataset[:n_probe]
+        if self.x_is_mu:
+            # Fit the z-scoring to data like the training batches: one seeded Poisson draw
+            sample_x = torch.poisson(
+                sample_x, generator=torch.Generator().manual_seed(0)
+            )
+        if self._detector_throws is not None:
+            # The z-scoring (and any linear first layer) is fitted to this
+            # batch, so it must see the data the network will be trained on
+            sample_x = self._detector_throws(sample_x)
         net = cast(nn.Module, self.inference._build_neural_net(sample_theta, sample_x))
         # The 100k-row read sized the dataset's reusable buffers to 100k rows,
         # and they only ever grow. Left attached they would be forked into

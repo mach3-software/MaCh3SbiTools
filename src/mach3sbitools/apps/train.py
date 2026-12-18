@@ -56,6 +56,7 @@ def train_module(
     compress_x_components: int | None,
     compress_theta_components: int | None,
     x_bin_range: list[tuple[int, int]] | None,
+    x_frac_cov: Path | None = None,
     lr_schedule: str = "plateau",
     cosine_epochs: int | None = None,
     warmup_epochs: int = 0,
@@ -137,6 +138,7 @@ def train_module(
         compile=compile_model,
         ema_alpha=ema_alpha,
         prune_model=prune_model,
+        x_frac_cov=Path(x_frac_cov) if x_frac_cov else None,
         lr_schedule=lr_schedule,
         cosine_epochs=cosine_epochs,
         warmup_epochs=warmup_epochs,
@@ -151,6 +153,7 @@ def train_module(
     # Dataset loading is always required — shared CPU tensor, single load.
     handler = InferenceHandler(Path(prior_path))
     handler.set_dataset(Path(dataset), x_bin_range)
+    handler.set_detector_throws(training_config.x_frac_cov)
     # All ranks must wait for rank 0 to finish loading before proceeding.
     if torch.distributed.is_available() and torch.distributed.is_initialized():
         torch.distributed.barrier()

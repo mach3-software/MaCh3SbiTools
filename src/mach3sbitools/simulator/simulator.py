@@ -7,12 +7,14 @@ files.
 """
 
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 from pyarrow import Table
 from pyarrow import parquet as pq
 from tqdm.auto import tqdm
 
+from mach3sbitools.data_processors.detector_throws import DetectorThrows
 from mach3sbitools.types import SimulatorData
 from mach3sbitools.utils import get_logger, to_feather
 
@@ -40,6 +42,7 @@ class Simulator:
         nuisance_pars: list[str] | None = None,
         cyclical_pars: list[str] | None = None,
         flipped_pars: list[str] | None = None,
+        detector_frac_cov: Path | None = None,
     ):
         """
         Instantiate the simulator and build its prior.
@@ -55,6 +58,12 @@ class Simulator:
             cyclical sinusoidal prior over ``[-2π, 2π]``.
         :param flipped_pars: fnmatch patterns for parameters that can "flip"
             around 0
+        :param detector_frac_cov: Optional fractional covariance over the
+            simulator's output bins (``.npy``/``.pt``). Each simulation then
+            draws ``delta ~ N(0, V)`` and uses ``x ~ Poisson(mu (1 + delta))``,
+            so detector systematics are in the training data and marginalised
+            by the network. See
+            :mod:`mach3sbitools.data_processors.detector_throws`.
         """
         self.simulator_wrapper: SimulatorProtocol = get_simulator(
             module_name, class_name, config
@@ -65,6 +74,25 @@ class Simulator:
             cyclical_pars=cyclical_pars,
             flipped_pars=flipped_pars,
         )
+        self.detector_throws: DetectorThrows | None = None
+        if detector_frac_cov is not None:
+            self.detector_throws = DetectorThrows.from_file(Path(detector_frac_cov))
+            n_bins = len(self.simulator_wrapper.get_data_bins())
+            if self.detector_throws.n_bins != n_bins:
+                raise ValueError(
+                    f"Detector covariance is {self.detector_throws.n_bins} bins "
+                    f"square, the simulator has {n_bins} bins"
+                )
+
+    def _expected_counts(self, theta: np.ndarray) -> np.ndarray:
+        """Simulator output, times a detector throw if one is configured."""
+        # The wrappers take arrays too; the protocol just says list
+        out = self.simulator_wrapper.simulate(cast(list[float], theta))
+        mu: np.ndarray = np.asarray(out, dtype=np.float64)
+        if self.detector_throws is None:
+            return mu
+        f: np.ndarray = self.detector_throws.scale_factors(1)[0].double().numpy()
+        return cast(np.ndarray, mu * f)
 
     def simulate(self, n_samples: int) -> tuple[SimulatorData, SimulatorData]:
         """
@@ -72,8 +100,9 @@ class Simulator:
 
         Each successful simulation draws ``θ ~ prior``, calls
         ``simulator.simulate(θ)``, then applies Poisson smearing
-        ``x ~ Poisson(simulator_output)``. Samples that raise an exception
-        are silently skipped.
+        ``x ~ Poisson(simulator_output)``, after a detector throw if
+        ``detector_frac_cov`` was given. Samples that raise an exception are
+        silently skipped.
 
         :param n_samples: Number of simulation attempts.
         :returns: Tuple of ``(theta, x)`` arrays, each of length ≤ *n_samples*.
@@ -89,7 +118,7 @@ class Simulator:
 
         for t in tqdm(theta, desc="Simulating"):
             try:
-                x = self.simulator_wrapper.simulate(t.copy())
+                x = self._expected_counts(t.copy())
                 valid_theta.append(t)
                 valid_x.append(np.random.poisson(x))
             except Exception as e:

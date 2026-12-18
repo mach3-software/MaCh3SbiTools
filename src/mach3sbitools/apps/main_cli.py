@@ -261,18 +261,27 @@ def save_data(
     help="Number of hidden units per layer.",
 )
 @optgroup.option(
+    "--hidden_layers",
+    default=None,
+    type=click.IntRange(min=1),
+    help="Hidden layers in each transform's conditioner network (zuko flows "
+    "only). Unset gives as many layers as --transforms, the depth of "
+    "checkpoints from before this option.",
+)
+@optgroup.option(
     "--num_blocks",
     default=2,
     type=int,
     show_default=True,
-    help="Number of residual blocks.",
+    help="Number of residual blocks (classic sbi flows only).",
 )
 @optgroup.option(
     "--dropout",
     default=0.2,
     type=float,
     show_default=True,
-    help="Dropout probability applied during training.",
+    help="Dropout probability applied during training (classic sbi flows "
+    "only; zuko flows have no dropout).",
 )
 @optgroup.option(
     "--transforms",
@@ -512,6 +521,7 @@ def train(
     dataset: Path,
     model: str,
     hidden: int,
+    hidden_layers: int | None,
     dropout: float,
     num_blocks: int,
     transforms: int,
@@ -572,6 +582,7 @@ def train(
         dataset,
         model,
         hidden,
+        hidden_layers,
         dropout,
         num_blocks,
         transforms,

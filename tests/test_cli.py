@@ -319,8 +319,8 @@ def test_inference_missing_prior(runner, tmp_files):
 
 
 @patch("mach3sbitools.apps.train.InferenceHandler")
-def test_train_x_bins_forwarded(mock_handler_cls, runner, tmp_files):
-    """--select_x_bins reaches set_dataset (as a list of ranges, or None)."""
+def test_train_x_bins_and_hidden_layers_forwarded(mock_handler_cls, runner, tmp_files):
+    """--select_x_bins reaches set_dataset and --hidden_layers the PosteriorConfig."""
     mock_handler_cls.return_value = MagicMock()
     base = [
         "train",
@@ -332,16 +332,29 @@ def test_train_x_bins_forwarded(mock_handler_cls, runner, tmp_files):
         str(tmp_files["tmp"] / "models"),
     ]
     result = runner.invoke(
-        cli, [*base, "--select_x_bins", "0", "5", "--select_x_bins", "8", "12"]
+        cli,
+        [
+            *base,
+            "--select_x_bins",
+            "0",
+            "5",
+            "--select_x_bins",
+            "8",
+            "12",
+            "--hidden_layers",
+            "3",
+        ],
     )
     assert result.exit_code == 0, result.output
     h = mock_handler_cls.return_value
     assert h.set_dataset.call_args[0][1] == [(0, 5), (8, 12)]
+    assert h.create_posterior.call_args[0][0].hidden_layers == 3
 
     h.reset_mock()
     result = runner.invoke(cli, base)
     assert result.exit_code == 0, result.output
     assert h.set_dataset.call_args[0][1] is None
+    assert h.create_posterior.call_args[0][0].hidden_layers is None
 
 
 @patch("mach3sbitools.apps.train.InferenceHandler")

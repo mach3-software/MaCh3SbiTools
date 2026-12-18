@@ -23,6 +23,7 @@ def train_module(
     dataset: Path,
     model: str,
     hidden: int,
+    hidden_layers: int | None,
     dropout: float,
     num_blocks: int,
     transforms: int,
@@ -175,6 +176,7 @@ def train_module(
             dropout_probability=dropout,
             num_blocks=num_blocks,
             num_bins=num_bins,
+            hidden_layers=hidden_layers,
         )
         handler.create_posterior(posterior_config)
         handler.train_posterior(training_config, model_config=posterior_config)

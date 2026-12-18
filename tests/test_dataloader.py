@@ -161,6 +161,27 @@ class TestTrainingDataset:
 # ---------------------------------------------------------------------------
 
 
+def test_batch_does_not_alias_read_buffer(dataset):
+    """
+    An in-order batch is read straight into the reused buffer; the tensor
+    handed back must survive the next read overwriting that buffer.
+    """
+    first_theta, first_x = dataset.__getitems__([0, 1, 2, 3])
+    kept_theta, kept_x = first_theta.clone(), first_x.clone()
+    dataset.__getitems__([10, 11, 12, 13])
+    torch.testing.assert_close(first_theta, kept_theta)
+    torch.testing.assert_close(first_x, kept_x)
+
+
+def test_sparse_coalesced_read_returns_requested_rows(dataset):
+    """Gaps small enough to coalesce, so rows are picked out of a wider read."""
+    indices = [140, 2, 9, 5, 60, 61, 100]
+    theta, x = dataset.__getitems__(indices)
+    expected = torch.tensor(indices, dtype=torch.float32)
+    torch.testing.assert_close(theta[:, 0], expected)
+    torch.testing.assert_close(x[:, 0], expected)
+
+
 def _handler_on(dataset):
     from mach3sbitools.inference import InferenceHandler
 

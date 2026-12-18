@@ -298,8 +298,10 @@ class TrainingDataset(Dataset):
         if available.size == idx.size and np.array_equal(available, idx):
             return np.asarray(buf[:filled])
 
-        lookup = {int(r): i for i, r in enumerate(available)}
-        take = np.fromiter((lookup[int(i)] for i in idx), dtype=np.intp, count=idx.size)
+        # Both are ascending and every requested row is in `available`, so a
+        # binary search finds each one. (A dict built and probed row by row
+        # in Python cost about a third of a 100k-row batch.)
+        take = np.searchsorted(available, idx)
         return np.asarray(buf[:filled][take])
 
     #: preadv reads straight into the destination buffer. os.pread cannot:
@@ -470,24 +472,36 @@ class TrainingDataset(Dataset):
         this with a pass-through ``collate_fn``.
         """
         theta_np, x_np = self._read_rows(indices)
-
-        # .copy() because _read_rows may hand back a view of the reused
-        # buffer, which the next batch would overwrite underneath us.
-        theta_batch = self._filter_theta(torch.from_numpy(theta_np.copy()).float())
-        x_batch = self._filter_x(torch.from_numpy(x_np.copy()).float())
+        theta_batch = self._filter_theta(self._owned_tensor(theta_np, self._theta_buf))
+        x_batch = self._filter_x(self._owned_tensor(x_np, self._x_buf))
 
         return self._compress(theta_batch, x_batch)
+
+    @staticmethod
+    def _owned_tensor(arr: np.ndarray, buf: np.ndarray | None) -> torch.Tensor:
+        """
+        A float tensor that does not alias the reused read buffer.
+
+        _read_rows hands back a view of the buffer when the rows came off disk
+        in the order asked for, and the next batch would overwrite that
+        underneath us, so it must be copied. When they had to be reordered
+        or picked out of a coalesced read, the result is already a fresh
+        array, and copying it again doubled the memory traffic of the batch.
+        """
+        if buf is not None and np.may_share_memory(arr, buf):
+            arr = arr.copy()
+        return torch.from_numpy(arr).float()
 
     def __getitem__(self, idx):
         """Single row, or a slice. Both route through the pread path."""
         if isinstance(idx, slice):
             indices = list(range(*idx.indices(self._len)))
             theta_np, x_np = self._read_rows(indices)
-            theta = self._filter_theta(torch.from_numpy(theta_np.copy()).float())
-            x = self._filter_x(torch.from_numpy(x_np.copy()).float())
+            theta = self._filter_theta(self._owned_tensor(theta_np, self._theta_buf))
+            x = self._filter_x(self._owned_tensor(x_np, self._x_buf))
             return self._compress(theta, x)
 
         theta_np, x_np = self._read_rows([int(idx)])
-        theta = self._filter_theta(torch.from_numpy(theta_np[0].copy()).float())
-        x = self._filter_x(torch.from_numpy(x_np[0].copy()).float())
+        theta = self._filter_theta(self._owned_tensor(theta_np[0], self._theta_buf))
+        x = self._filter_x(self._owned_tensor(x_np[0], self._x_buf))
         return self._compress(theta, x)

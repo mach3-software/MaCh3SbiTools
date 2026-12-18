@@ -417,6 +417,17 @@ def save_data(
     type=int,
     help="How many components to compress theta down to",
 )
+@optgroup.option(
+    "--select_x_bins",
+    # Without an explicit name click calls this select_x_bins, which train()
+    # does not take, so every train invocation failed with a TypeError
+    "x_bin_range",
+    type=(int, int),
+    multiple=True,
+    help="Keep only x bins in the half-open range START END. Repeat for "
+    "several ranges. Not stored in the checkpoint: pass the same ranges "
+    "when resuming.",
+)
 # Checkpointing & logging
 @optgroup.group("Checkpointing & Logging")
 @optgroup.option(
@@ -483,6 +494,8 @@ def train(
     compress_theta: bool,
     compress_x_components: int | None,
     compress_theta_components: int | None,
+    # click hands multiple=True options over as a tuple, empty when not given
+    x_bin_range: tuple[tuple[int, int], ...],
 ) -> None:
     """Train a Neural Posterior Estimation (NPE) density estimator.
 
@@ -535,6 +548,7 @@ def train(
         compress_theta,
         compress_x_components,
         compress_theta_components,
+        list(x_bin_range) or None,
     )
 
 

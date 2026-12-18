@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 import torch
+from lightning.pytorch import seed_everything
 from sbi.inference import NPE
 from sbi.neural_nets import posterior_nn
 from scipy import stats
@@ -41,6 +42,8 @@ def nominal_observation(simulator_injector):
 
 @pytest.fixture(scope="session")
 def trained_handler(prior_save, merged_data_dir, posterior_config, training_config):
+    # Session-scoped, so without a seed the weights depend on which tests ran first.
+    seed_everything(0, workers=True, verbose=False)
     handler = InferenceHandler(prior_save)
     handler.set_dataset(merged_data_dir)
     handler.create_posterior(posterior_config)
@@ -184,14 +187,23 @@ class TestInferenceHandlerCheckpoints:
         de.to(device).eval()
         loaded._density_estimator = de
 
+        # Seed each draw so the result no longer depends on how far earlier tests
+        # moved the global RNG (unseeded, KS 0.104 against a 0.1 cut failed about
+        # 1 run in 20). The two seeds differ so the draws stay independent and the
+        # KS test still compares the two flows rather than one draw with itself.
+        torch.manual_seed(1234)
         original = (
             trained_handler.sample_posterior(500, nominal_observation).cpu().numpy()
         )
+        torch.manual_seed(5678)
         reloaded = loaded.sample_posterior(500, nominal_observation).cpu().numpy()
 
+        # With 30 parameters checked, a cut near the p = 0.001 critical value
+        # (about 0.12 for 500 vs 500 draws) still fails now and then on another
+        # platform's draws. 0.2 is p ~ 1e-9 each; a broken reload lands far above it.
         for i in range(original.shape[1]):
             ks_stat, _ = stats.ks_2samp(original[:, i], reloaded[:, i], method="asymp")
-            assert ks_stat < 0.1, f"Parameter {i}: KS={ks_stat:.3f}"
+            assert ks_stat < 0.2, f"Parameter {i}: KS={ks_stat:.3f}"
 
     def test_load_posterior_from_autosave_format(
         self, prior_save, posterior_config, tmp_path

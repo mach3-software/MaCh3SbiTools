@@ -98,7 +98,9 @@ class InferenceHandler:
         self._theta_compressor: CompressorBase | None = None
         self._x_compressor: CompressorBase | None = None
 
-    def set_dataset(self, data_folder: Path) -> None:
+    def set_dataset(
+        self, data_folder: Path, x_bin_range: list[tuple[int, int]] | None = None
+    ) -> None:
         """
         Point the handler at a folder of ``.feather`` simulation files.
 
@@ -114,7 +116,7 @@ class InferenceHandler:
         if not theta_data.is_file():
             raise FileNotFoundError(f"Cannot find theta data file: {theta_data}")
 
-        self.dataset = TrainingDataset(theta_data, x_data, self.prior)
+        self.dataset = TrainingDataset(theta_data, x_data, self.prior, x_bin_range)
         logger.info(
             f"Dataset set: [bold]{len(self.dataset)}[/] files in [cyan]{data_folder}[/]"
         )
@@ -254,6 +256,7 @@ class InferenceHandler:
         self._load_posterior(model_loader)
 
         assert self._density_estimator is not None
+        self._check_dataset_matches(model_loader)
 
         self._fit(
             self._density_estimator,
@@ -265,6 +268,35 @@ class InferenceHandler:
     # ================================================
     # Internal Methods
     # ================================================
+    def _check_dataset_matches(self, model_loader: ModelLoader) -> None:
+        """
+        Refuse to resume when the dataset's widths differ from the network's.
+
+        Otherwise the first training step fails deep inside sbi with a bare
+        broadcast error. The usual cause is an x-bin selection that was used
+        for the original run but not passed again, since it is not stored in
+        the checkpoint.
+        """
+        assert self.dataset is not None
+        self._apply_compression()
+        theta, x = self.dataset[:1]
+        problems = []
+        if x.shape[-1] != model_loader.x_dim:
+            problems.append(
+                f"x has {x.shape[-1]} columns but the checkpoint was trained on "
+                f"{model_loader.x_dim}. If the original run used --select_x_bins, "
+                "pass the same ranges again (they are not stored in the checkpoint)."
+            )
+        if theta.shape[-1] != model_loader.theta_dim:
+            problems.append(
+                f"theta has {theta.shape[-1]} columns but the checkpoint was "
+                f"trained on {model_loader.theta_dim}. Check the prior matches."
+            )
+        if problems:
+            raise ValueError(
+                "Dataset does not match checkpoint:\n  " + "\n  ".join(problems)
+            )
+
     def _fit(
         self,
         density_estimator: nn.Module,

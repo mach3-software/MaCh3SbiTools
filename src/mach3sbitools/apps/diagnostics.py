@@ -1,4 +1,4 @@
-from datetime import datetime
+import tempfile
 from pathlib import Path
 
 from mach3sbitools.diagnostics import SBCDiagnostic, compare_logl
@@ -35,10 +35,13 @@ def diagnostics_module(
 
     prior = simulator.prior
 
-    prior_path = Path(f"/tmp/{datetime.now()}_prior.pkl")
-    prior.save(prior_path)
-
-    inference_handler = InferenceHandler(prior_path)
+    # InferenceHandler loads the prior from a file, and only in its
+    # constructor, so a temporary directory is enough. (A fixed /tmp path with
+    # a timestamp in the name fails on Windows: no /tmp, and ':' is not allowed.)
+    with tempfile.TemporaryDirectory() as tmp:
+        prior_path = Path(tmp) / "prior.pkl"
+        prior.save(prior_path)
+        inference_handler = InferenceHandler(prior_path)
     inference_handler.load_posterior(Path(posterior))
 
     output_file = Path(output_file)

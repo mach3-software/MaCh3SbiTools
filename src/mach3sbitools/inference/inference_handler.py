@@ -265,6 +265,36 @@ class InferenceHandler:
             str(checkpoint_path),
         )
 
+    def warm_start_training(
+        self,
+        checkpoint_path: Path,
+        config: TrainingConfig,
+    ) -> None:
+        """
+        Train a new run starting from another run's weights.
+
+        The architecture and weights (including the fitted z-scoring and any
+        linear first layer) come from *checkpoint_path*. Unlike
+        :meth:`resume_training`, the optimizer, learning-rate schedule, epoch
+        count and early-stopping state start fresh, so the new run is not
+        judged against the old run's validation loss: use it when the data or
+        training setup changes (detector throws, a different schedule).
+
+        :param checkpoint_path: Checkpoint to take the weights from.
+        :param config: Training settings for the new run.
+        """
+        model_loader = ModelLoader(checkpoint_path)
+        self._load_posterior(model_loader)
+        assert self._density_estimator is not None
+        self._check_dataset_matches(model_loader)
+        logger.info(f"Warm start from [cyan]{checkpoint_path}[/]: weights only")
+        self._fit(
+            self._density_estimator.train(),
+            config,
+            model_loader.model_config,
+            ckpt_path=None,
+        )
+
     # ================================================
     # Internal Methods
     # ================================================

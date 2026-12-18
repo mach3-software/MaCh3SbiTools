@@ -51,6 +51,11 @@ def train_module(
     compress_x_components: int | None,
     compress_theta_components: int | None,
     x_bin_range: list[tuple[int, int]] | None,
+    lr_schedule: str = "plateau",
+    cosine_epochs: int | None = None,
+    warmup_epochs: int = 0,
+    min_lr_ratio: float = 0.01,
+    init_from: Path | None = None,
     seed: int | None = None,
 ) -> None:
     """Train a Neural Posterior Estimation (NPE) density estimator.
@@ -84,6 +89,17 @@ def train_module(
     # rather than after the prior and dataset have been opened. Skipped when
     # resuming, where the architecture flags are read from the checkpoint and
     # any passed here are ignored.
+    if resume_checkpoint and init_from:
+        raise click.UsageError(
+            "--resume_checkpoint continues a run; --init_from starts a new run "
+            "from its weights. Pass one or the other."
+        )
+    if lr_schedule == "cosine" and (
+        cosine_epochs is None or cosine_epochs <= warmup_epochs
+    ):
+        raise click.UsageError(
+            "--lr_schedule cosine needs --cosine_epochs greater than --warmup_epochs"
+        )
     if not resume_checkpoint:
         if compress_theta and compress_theta_components is None:
             raise click.UsageError(
@@ -116,6 +132,10 @@ def train_module(
         compile=compile_model,
         ema_alpha=ema_alpha,
         prune_model=prune_model,
+        lr_schedule=lr_schedule,
+        cosine_epochs=cosine_epochs,
+        warmup_epochs=warmup_epochs,
+        min_lr_ratio=min_lr_ratio,
     )
 
     if seed is not None:
@@ -136,6 +156,10 @@ def train_module(
         # are intentionally not used here to avoid silent mismatches.
         logger.info(f"Resuming from checkpoint: [cyan]{resume_checkpoint}[/]")
         handler.resume_training(Path(resume_checkpoint), training_config)
+    elif init_from:
+        # Architecture and weights from the checkpoint; model flags are ignored
+        logger.info(f"Warm start from: [cyan]{init_from}[/]")
+        handler.warm_start_training(Path(init_from), training_config)
     else:
         # ── Fresh training path ────────────────────────────────────────────
         if compress_theta:

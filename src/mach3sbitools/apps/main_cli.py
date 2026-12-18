@@ -436,6 +436,43 @@ def save_data(
     "several ranges. Not stored in the checkpoint: pass the same ranges "
     "when resuming.",
 )
+@optgroup.option(
+    "--lr_schedule",
+    type=click.Choice(["plateau", "cosine"]),
+    default="plateau",
+    show_default=True,
+    help="plateau: halve the LR when the EMA validation loss stalls for "
+    "--scheduler_patience epochs. cosine: linear warmup over --warmup_epochs, "
+    "then a cosine down to LR x --min_lr_ratio at --cosine_epochs, then flat.",
+)
+@optgroup.option(
+    "--cosine_epochs",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Length of the cosine schedule, warmup included (required for cosine).",
+)
+@optgroup.option(
+    "--warmup_epochs",
+    type=click.IntRange(min=0),
+    default=0,
+    show_default=True,
+    help="Linear warmup epochs at the start of the cosine schedule.",
+)
+@optgroup.option(
+    "--min_lr_ratio",
+    type=click.FloatRange(0, 1),
+    default=0.01,
+    show_default=True,
+    help="Final cosine learning rate as a fraction of --learning_rate.",
+)
+@optgroup.option(
+    "--init_from",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Start a new run from this checkpoint's architecture and weights, "
+    "with a fresh optimizer, schedule and early stopping (unlike "
+    "--resume_checkpoint, which continues the old run). Model flags are ignored.",
+)
 # Checkpointing & logging
 @optgroup.group("Checkpointing & Logging")
 @optgroup.option(
@@ -504,6 +541,11 @@ def train(
     compress_theta_components: int | None,
     # click hands multiple=True options over as a tuple, empty when not given
     x_bin_range: tuple[tuple[int, int], ...],
+    lr_schedule: str,
+    cosine_epochs: int | None,
+    warmup_epochs: int,
+    min_lr_ratio: float,
+    init_from: Path | None,
     seed: int | None,
 ) -> None:
     """Train a Neural Posterior Estimation (NPE) density estimator.
@@ -558,7 +600,12 @@ def train(
         compress_x_components,
         compress_theta_components,
         list(x_bin_range) or None,
-        seed,
+        lr_schedule=lr_schedule,
+        cosine_epochs=cosine_epochs,
+        warmup_epochs=warmup_epochs,
+        min_lr_ratio=min_lr_ratio,
+        init_from=init_from,
+        seed=seed,
     )
 
 

@@ -49,6 +49,16 @@ class TrainingConfig:
     :param val_batch_multiplier: Validation batch size relative to training.
         Validation runs under ``no_grad``, so a larger batch costs no extra
         memory.
+    :param lr_schedule: ``"plateau"`` halves the learning rate when the EMA
+        validation loss stalls for ``scheduler_patience`` epochs. ``"cosine"``
+        ramps it up linearly over ``warmup_epochs``, then follows a cosine
+        from ``learning_rate`` down to ``learning_rate * min_lr_ratio`` at
+        epoch ``cosine_epochs``, and holds it there.
+    :param cosine_epochs: Length of the cosine schedule (warmup included).
+        Required for ``"cosine"``.
+    :param warmup_epochs: Linear warmup at the start of the cosine schedule.
+    :param min_lr_ratio: Final learning rate of the cosine schedule, as a
+        fraction of ``learning_rate``.
     """
 
     save_path: Path | None = None
@@ -72,6 +82,10 @@ class TrainingConfig:
     shuffle_block_size: int = 128
     shuffle_seed: int = 42
     val_batch_multiplier: int = 4
+    lr_schedule: str = "plateau"
+    cosine_epochs: int | None = None
+    warmup_epochs: int = 0
+    min_lr_ratio: float = 0.01
 
 
 @dataclass

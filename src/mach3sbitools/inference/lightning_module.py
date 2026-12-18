@@ -24,6 +24,32 @@ _EXPENSIVE_LOG_EVERY_N_EPOCHS = 10
 # torch.autograd.graph.set_warn_on_accumulate_grad_stream_mismatch(False)
 
 
+def cosine_lr_factor(
+    cosine_epochs: int | None, warmup_epochs: int = 0, min_lr_ratio: float = 0.01
+):
+    """
+    Learning-rate multiplier per epoch: linear warmup from ``1/(warmup+1)``
+    to 1, then a cosine down to ``min_lr_ratio`` at ``cosine_epochs``, then
+    flat. (torch's CosineAnnealingLR would rise again after its period.)
+    """
+    if cosine_epochs is None or cosine_epochs <= warmup_epochs:
+        raise ValueError(
+            "The cosine schedule needs cosine_epochs greater than warmup_epochs "
+            f"(got cosine_epochs={cosine_epochs}, warmup_epochs={warmup_epochs})"
+        )
+    if not 0 <= min_lr_ratio <= 1:
+        raise ValueError(f"min_lr_ratio must be in [0, 1], got {min_lr_ratio}")
+    span = cosine_epochs - warmup_epochs
+
+    def factor(epoch: int) -> float:
+        if epoch < warmup_epochs:
+            return (epoch + 1) / (warmup_epochs + 1)
+        t = min(epoch - warmup_epochs, span) / span
+        return min_lr_ratio + (1 - min_lr_ratio) * 0.5 * (1 + math.cos(math.pi * t))
+
+    return factor
+
+
 class SBILightningModule(L.LightningModule):
     """
     Lightning wrapper for an ``sbi`` density estimator.
@@ -351,12 +377,31 @@ class SBILightningModule(L.LightningModule):
     # ── Optimiser ─────────────────────────────────────────────────────────────
 
     def configure_optimizers(self):
-        """Adam + ReduceLROnPlateau scheduler monitoring ``val/ema_loss``."""
+        """Adam with ReduceLROnPlateau on ``val/ema_loss``, or a warmup + cosine schedule."""
         optimizer = torch.optim.Adam(
             self.model.parameters(),
             lr=self.lr,
             weight_decay=1e-5,
         )
+        # getattr: TrainingConfigs pickled before these fields existed
+        schedule = getattr(self.config, "lr_schedule", "plateau")
+        if schedule == "cosine":
+            factor = cosine_lr_factor(
+                cosine_epochs=self.config.cosine_epochs,
+                warmup_epochs=getattr(self.config, "warmup_epochs", 0),
+                min_lr_ratio=getattr(self.config, "min_lr_ratio", 0.01),
+            )
+            return {
+                "optimizer": optimizer,
+                "lr_scheduler": {
+                    "scheduler": torch.optim.lr_scheduler.LambdaLR(optimizer, factor),
+                    "interval": "epoch",
+                },
+            }
+        if schedule != "plateau":
+            raise ValueError(
+                f"Unknown lr_schedule {schedule!r}: use 'plateau' or 'cosine'"
+            )
         scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
             optimizer,
             patience=self.config.scheduler_patience,

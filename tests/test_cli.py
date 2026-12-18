@@ -342,3 +342,56 @@ def test_train_x_bins_forwarded(mock_handler_cls, runner, tmp_files):
     result = runner.invoke(cli, base)
     assert result.exit_code == 0, result.output
     assert h.set_dataset.call_args[0][1] is None
+
+
+@patch("mach3sbitools.apps.train.InferenceHandler")
+def test_train_cosine_and_init_from(mock_handler_cls, runner, tmp_files):
+    """--init_from warm-starts with the schedule settings; it excludes --resume_checkpoint."""
+    mock_handler_cls.return_value = MagicMock()
+    ckpt = tmp_files["tmp"] / "old.ckpt"
+    ckpt.touch()
+    base = [
+        "train",
+        "-r",
+        str(tmp_files["prior"]),
+        "-d",
+        str(tmp_files["data_dir"]),
+        "-s",
+        str(tmp_files["tmp"] / "models"),
+    ]
+    result = runner.invoke(
+        cli,
+        [
+            *base,
+            "--init_from",
+            str(ckpt),
+            "--lr_schedule",
+            "cosine",
+            "--cosine_epochs",
+            "200",
+            "--warmup_epochs",
+            "5",
+            "--min_lr_ratio",
+            "0.05",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    h = mock_handler_cls.return_value
+    path, cfg = h.warm_start_training.call_args[0]
+    assert path == ckpt
+    assert (
+        cfg.lr_schedule,
+        cfg.cosine_epochs,
+        cfg.warmup_epochs,
+        cfg.min_lr_ratio,
+    ) == ("cosine", 200, 5, 0.05)
+    h.create_posterior.assert_not_called()
+
+    result = runner.invoke(
+        cli, [*base, "--init_from", str(ckpt), "--resume_checkpoint", str(ckpt)]
+    )
+    assert result.exit_code != 0
+    assert "one or the other" in result.output
+    result = runner.invoke(cli, [*base, "--lr_schedule", "cosine"])
+    assert result.exit_code != 0
+    assert "cosine_epochs" in result.output

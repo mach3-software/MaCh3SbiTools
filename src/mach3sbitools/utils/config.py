@@ -93,13 +93,24 @@ class PosteriorConfig:
     """
     Configuration for the NPE density estimator architecture.
 
-    :param model: ``"maf"`` (Masked Autoregressive Flow) or ``"nse"``
-        (Neural Spline Flow).
+    Not every field applies to every model: see
+    :func:`~mach3sbitools.inference.inference_utils.select_model_kwargs`,
+    which warns about the ones a model ignores.
+
+    :param model: An sbi model name, e.g. ``"maf"``, ``"nsf"`` (classic sbi
+        flows) or ``"zuko_maf"``, ``"zuko_nsf"`` (zuko-backed flows).
     :param hidden_features: Number of hidden units per layer.
-    :param num_transforms: Number of autoregressive transforms (MAF only).
-    :param dropout_probability: Dropout probability during training.
-    :param num_blocks: Number of residual blocks.
-    :param num_bins: Number of spline bins (NSF only).
+    :param num_transforms: Number of flow transforms.
+    :param dropout_probability: Dropout probability during training. Classic
+        sbi flows only: zuko flows have no dropout.
+    :param num_blocks: Number of residual blocks per transform. Classic sbi
+        flows only.
+    :param num_bins: Number of spline bins (spline flows only).
+    :param hidden_layers: Hidden layers in each transform's conditioner
+        network. Zuko flows only. ``None`` gives ``num_transforms`` layers, so
+        the conditioner depth follows the number of transforms: what sbi up
+        to 0.27 built from an integer ``hidden_features``, and so the depth
+        of every older checkpoint, which is why it stays the default.
     """
 
     model: str = "maf"
@@ -108,3 +119,4 @@ class PosteriorConfig:
     dropout_probability: float = 0.1
     num_blocks: int = 2
     num_bins: int = 10
+    hidden_layers: int | None = None

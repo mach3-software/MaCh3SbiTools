@@ -213,12 +213,11 @@ class InferenceHandler:
             density_estimator=neural_net,
             device=self.device_handler.device,
         )
+        # Only what the model actually received: printing every config field
+        # suggested that settings like num_blocks applied when they did not
         logger.info(
             f"NPE created | {config.model} | "
-            f"hidden=[cyan]{config.hidden_features}[/] "
-            f"transforms=[cyan]{config.num_transforms}[/] "
-            f"blocks=[cyan]{config.num_blocks}[/] "
-            f"bins=[cyan]{config.num_bins}[/]"
+            + " ".join(f"{k}=[cyan]{v}[/]" for k, v in kwargs.items())
         )
 
     def train_posterior(

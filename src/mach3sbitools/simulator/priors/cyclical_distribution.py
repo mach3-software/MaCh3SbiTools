@@ -79,8 +79,11 @@ class CyclicalDistribution(torch.distributions.Distribution):
         # Use scalar bounds to avoid broadcasting theta's shape against (n_params,).
         in_bounds = ((theta > _LOWER) & (theta < _UPPER)).to(self.device)
         pdf = torch.zeros(theta.shape, dtype=torch.double, device=self.device)
+        # In double whatever theta's dtype: float32 values cannot be written into
+        # the double output (index_put needs matching dtypes)
+        inside = theta[in_bounds].double()
         pdf[in_bounds] = (0.5 / torch.pi) * (
-            torch.sin((theta[in_bounds] + 2 * torch.pi) / 4) ** 2
+            torch.sin((inside + 2 * torch.pi) / 4) ** 2
         )
         return pdf
 
@@ -94,8 +97,9 @@ class CyclicalDistribution(torch.distributions.Distribution):
         # Use scalar bounds to avoid broadcasting theta's shape against (n_params,).
         in_bounds = ((theta > _LOWER) & (theta < _UPPER)).to(self.device)
         cdf = torch.zeros(theta.shape, dtype=torch.double, device=self.device)
+        inside = theta[in_bounds].double()
         cdf[in_bounds] = (0.5 / torch.pi) * (
-            theta[in_bounds] / 2 + torch.sin(theta[in_bounds] / 2) + torch.pi
+            inside / 2 + torch.sin(inside / 2) + torch.pi
         )
         cdf[theta >= _UPPER] = 1.0
         return cdf

@@ -8,3 +8,4 @@ Getting Started
    sbi_intro
    building_simulator
    cli
+   training

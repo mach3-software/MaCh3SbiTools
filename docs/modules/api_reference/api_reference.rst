@@ -11,3 +11,4 @@ API Reference
    data
    utils
    diagnostics
+   delayed_hmc

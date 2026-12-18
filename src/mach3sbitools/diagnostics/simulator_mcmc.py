@@ -222,11 +222,14 @@ class SimulatorMCMC:
             "ci,cj->cij", state.adaptive_mean, state.adaptive_mean
         )
 
-        # Xbar_t = Xbar_{t-1} + (X_t - Xbar_{t-1}) / t
-        state.adaptive_mean = (
-            state.adaptive_mean
-            + (state.current_step - state.adaptive_mean) / step_number
-        )
+        # Xbar_t = Xbar_{t-1} + (X_t - Xbar_{t-1}) / (t + 1). Xbar_t is the mean of
+        # the t + 1 points X_0..X_t (X_0 is where adaptation starts), which is
+        # what the covariance terms below assume. Dividing by t instead made the
+        # first update m0 m0^T - X_1 X_1^T + eps I: indefinite, so the next
+        # Cholesky failed whenever the chain had moved.
+        state.adaptive_mean = state.adaptive_mean + (
+            state.current_step - state.adaptive_mean
+        ) / (step_number + 1)
 
         # subtract (t+1) * Xbar_t Xbar_t^T
         factor -= (step_number + 1) * torch.einsum(

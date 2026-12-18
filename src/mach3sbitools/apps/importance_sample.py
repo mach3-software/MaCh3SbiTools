@@ -78,8 +78,10 @@ def importance_sample_module(
         show_progress_bars=True,
     )
     parameter_names = inference_handler.prior.prior_data.parameter_names
+    # pyarrow cannot take torch tensors, so convert before building the table.
+    samples = theta_inferred.detach().cpu().numpy()
     data_table = Table.from_pydict(
-        {p: theta_inferred[:, i] for i, p in enumerate(parameter_names)}
+        {p: samples[:, i] for i, p in enumerate(parameter_names)}
     )
     pq.write_table(data_table, output_file)
     logger.info(f"Saved to {output_file}")

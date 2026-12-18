@@ -528,21 +528,35 @@ class InferenceHandler:
         if config.save_path is None:
             raise ValueError("TrainingConfig.save_path must be set before training.")
 
+        # Rank kept checkpoints, and stop early, on the raw validation loss. The EMA
+        # is a diagnostic only: one diverging epoch can push it to ~1e17, after which
+        # nothing ranks in the top k for hundreds of epochs.
         model_checkpoint = ModelCheckpoint(
             dirpath=config.save_path.parent,
             filename=f"{config.save_path.stem}_" + "{epoch}",
-            monitor="val/ema_loss",
+            monitor="val/loss",
             save_top_k=3,
             every_n_epochs=config.autosave_every,
-            save_last=True,
+            save_last=False,
         )
-        model_checkpoint.CHECKPOINT_NAME_LAST = str(config.save_path.stem)  # type: ignore
 
         return [
             EarlyStopping(
-                monitor="val/ema_loss", patience=config.stop_after_epochs, mode="min"
+                monitor="val/loss", patience=config.stop_after_epochs, mode="min"
             ),
             model_checkpoint,
+            # save_path itself, rewritten every epoch. Lightning writes ``save_last`` only
+            # alongside a top-k save, so it can go stale; a monitor-less checkpoint can't.
+            # Saved at the end of the training epoch, as Lightning's own checkpoints are,
+            # so resuming from it starts cleanly at the next epoch.
+            ModelCheckpoint(
+                dirpath=config.save_path.parent,
+                filename=config.save_path.stem,
+                monitor=None,
+                save_top_k=1,
+                every_n_epochs=1,
+                enable_version_counter=False,
+            ),
             LearningRateMonitor(logging_interval="epoch"),
         ]
 

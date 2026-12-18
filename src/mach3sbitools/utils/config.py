@@ -16,7 +16,7 @@ class TrainingConfig:
     :param batch_size: Number of samples per training batch.
     :param learning_rate: Initial learning rate for the Adam optimiser.
     :param max_epochs: Hard upper limit on training epochs.
-    :param stop_after_epochs: Stop if the EMA validation loss has not improved
+    :param stop_after_epochs: Stop if the validation loss has not improved
         for this many consecutive epochs.
     :param scheduler_patience: Epochs without improvement before
         :class:`~torch.optim.lr_scheduler.ReduceLROnPlateau` halves the LR.
@@ -25,7 +25,9 @@ class TrainingConfig:
     :param prefetch_factor: Batches each worker stages ahead. Host RAM used
         is roughly ``num_workers x prefetch_factor x batch_size x row_bytes``,
         pinned, so raise this only once the batch size is modest.
-    :param autosave_every: Save a periodic checkpoint every *N* epochs.
+    :param autosave_every: Every *N* epochs, keep the checkpoint if it is among
+        the three with the lowest validation loss. ``save_path`` itself is
+        rewritten after every epoch.
     :param resume_checkpoint: Path to a checkpoint to resume from.
     :param use_amp: Enable automatic mixed precision.
     :param print_interval: Log a training summary every *N* epochs.

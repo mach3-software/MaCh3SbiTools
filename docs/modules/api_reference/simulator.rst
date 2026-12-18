@@ -33,6 +33,25 @@ This allows the SBI to learn far the distribution better than simply having the 
 .. autoclass:: mach3sbitools.simulator.priors.cyclical_distribution.CyclicalDistribution
    :members:
 
+Flipped Uniform Distribution
+-----------------------------
+For parameters whose sign is unknown: uniform on :math:`[a, b] \cup [-b, -a]` with half the mass on each side. Chosen
+with ``--flipped_pars``.
+
+.. autoclass:: mach3sbitools.simulator.priors.flipped_uniform_distribution.FlippedUniformDistribution
+   :members:
+
+Truncated Multivariate Normal
+------------------------------
+Exact samples of a Gaussian prior N(μ, Σ) restricted to a box, by exact Hamiltonian Monte Carlo
+:cite:`PakmanPaninski2014`. Drawing each coordinate from its own truncated conditional, as
+``TruncatedGaussianDistribution`` does, is not the same distribution: with strong correlations it is far too wide
+along the prior's narrowest directions. Not yet used by :meth:`Prior.sample <mach3sbitools.simulator.Prior.sample>`.
+
+.. autofunction:: mach3sbitools.simulator.priors.tmvn_hmc.sample_tmvn
+
+.. autofunction:: mach3sbitools.simulator.priors.tmvn_hmc.exact_hmc
+
 Simulator
 ---------
 .. autoclass:: mach3sbitools.simulator.Simulator

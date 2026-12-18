@@ -86,3 +86,18 @@ def test_sample_cdf_uniformity(cyclical_distribution, large_samples):
     u = cyclical_distribution.cdf(large_samples)
     assert torch.abs(u.mean() - 0.5) < 0.05
     assert torch.abs(u.std() - (1 / 12) ** 0.5) < 0.05
+
+
+def test_log_prob_accepts_float32():
+    """Posterior samples are float32; the density is computed in double."""
+    import torch
+
+    from mach3sbitools.simulator.priors.cyclical_distribution import (
+        CyclicalDistribution,
+    )
+
+    d = CyclicalDistribution(torch.zeros(1))
+    x64 = torch.tensor([[-5.0], [0.3], [2.0], [7.0]], dtype=torch.float64)
+    lp32 = d.log_prob(x64.float())
+    torch.testing.assert_close(lp32, d.log_prob(x64), atol=1e-6, rtol=0)
+    torch.testing.assert_close(d.cdf(x64.float()), d.cdf(x64), atol=1e-6, rtol=0)
